@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createServer } from "node:http";
+import { validateCmd } from "../src/validate.js";
 
 const exec = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -51,6 +52,8 @@ test("happy path: --json on success emits parseable JSON", async () => {
   assert.equal(parsed.ok, true);
   assert.equal(parsed.itemCount, 3);
   assert.equal(parsed.feedVersion, "1.0");
+  assert.ok("updated" in parsed);
+  assert.ok(!("kind" in parsed));
 });
 
 test("happy path: minimal valid feed passes", async () => {
@@ -105,6 +108,9 @@ test("error path: --json on schema failure emits parseable JSON", async () => {
   assert.equal(parsed.kind, "schema");
   assert.ok(Array.isArray(parsed.errors));
   assert.ok(parsed.errors.length > 0);
+  for (const key of ["path", "message", "keyword", "params"]) {
+    assert.ok(key in parsed.errors[0]);
+  }
 });
 
 test("integration: validates a feed served over HTTP", async (t) => {
@@ -260,6 +266,7 @@ test("error path: --json on nonexistent file emits kind:'fs'", async () => {
   const parsed = JSON.parse(stdout);
   assert.equal(parsed.ok, false);
   assert.equal(parsed.kind, "fs");
+  assert.equal(typeof parsed.error, "string");
 });
 
 test("error path: --json on broken JSON emits kind:'parse'", async () => {
@@ -272,4 +279,24 @@ test("error path: --json on broken JSON emits kind:'parse'", async () => {
   const parsed = JSON.parse(stdout);
   assert.equal(parsed.ok, false);
   assert.equal(parsed.kind, "parse");
+  assert.equal(typeof parsed.error, "string");
 });
+
+for (const [kind, fetchResult] of [
+  ["network", () => { throw new TypeError("fetch failed"); }],
+  ["timeout", () => { throw new DOMException("timed out", "TimeoutError"); }],
+  ["http", () => new Response(null, { status: 503 })],
+  ["error", () => ({ ok: true, text: async () => { throw new Error("read failed"); } })]
+]) {
+  test(`--json reports ${kind} for a remote input failure`, async (t) => {
+    t.mock.method(globalThis, "fetch", fetchResult);
+    const output = t.mock.method(console, "log", () => {});
+    assert.equal(await validateCmd("https://example.com/made.json", { json: true }), 2);
+    assert.equal(output.mock.callCount(), 1);
+    const parsed = JSON.parse(output.mock.calls[0].arguments[0]);
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.kind, kind);
+    assert.equal(typeof parsed.error, "string");
+    if (kind === "http") assert.match(parsed.error, /503/);
+  });
+}

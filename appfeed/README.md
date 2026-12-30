@@ -47,11 +47,31 @@ $ appfeed validate ./broken.json
 
 Flags:
 
-- `--json` — emit a structured result instead of human output. The envelope is
-  `{ ok, kind, ... }`; on success it includes `itemCount` and `feedVersion`, on
-  failure it includes `errors[]` (schema) or a `message` (fs / parse / network /
-  http / timeout).
+- `--json` — write one JSON result to stdout instead of human output.
 - `--no-color` — disable ANSI colors.
+
+#### Validation JSON contract (CLI 0.1.x)
+
+On success (exit 0), `ok` is `true`. The result includes `itemCount`,
+`feedVersion` and `updated` (null if absent), with no `kind`.
+
+On failure, check `ok: false` and branch on `kind`, not on the diagnostic
+text. For example, a file containing invalid JSON fails with `parse`, while
+valid JSON missing a required property fails with `schema`.
+
+| `kind` | Exit | Meaning and additional fields |
+| --- | --- | --- |
+| `schema` | 1 | Schema mismatch. Each entry in `errors` has `path`, `message`, `keyword` and `params`. |
+| `fs` | 2 | Could not read the local file. `error` describes the read failure. |
+| `parse` | 2 | The file or response was not valid JSON. `error` describes the parse failure. |
+| `network` | 2 | Fetch failed before a response arrived. `error` describes the failure. |
+| `http` | 2 | Non-success response. The HTTP status is in the `error` string, not a separate `status` field. |
+| `timeout` | 2 | Fetch timed out or was aborted. `error` describes the timeout. |
+| `error` | 2 | Fallback for an unclassified input failure, such as a failed response body read. `error` contains the diagnostic. |
+
+These names are stable across CLI 0.1.x patches. New kinds may be added
+in a minor release, so keep a fallback for unknown values. Renaming or
+removing a kind requires a major release.
 
 ### `appfeed add <path>`
 
